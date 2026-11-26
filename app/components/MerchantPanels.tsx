@@ -331,6 +331,7 @@ export function MerchantProfile({
     iban: merchant.iban ?? "",
   });
   const [logo, setLogo] = useState<File | null>(null);
+  const [logoLink, setLogoLink] = useState("");
   const [saving, setSaving] = useState(false);
   const [showContract, setShowContract] = useState(false);
 
@@ -341,11 +342,13 @@ export function MerchantProfile({
       const fd = new FormData();
       for (const [k, v] of Object.entries(form)) fd.append(k, v);
       if (logo) fd.append("logo", logo);
+      else if (logoLink) fd.append("logo_link", logoLink);
       const res = await fetch("/api/merchants/me", { method: "PUT", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "تعذر الحفظ");
       onUpdated(data.merchant);
       setLogo(null);
+      setLogoLink("");
       notify("تم حفظ بيانات المحل");
     } catch (err) {
       notify(err instanceof Error ? err.message : "حدث خطأ", "error");
@@ -412,6 +415,8 @@ export function MerchantProfile({
                 setLogo(f);
                 if (err) notify(err, "error");
               }}
+              link={logoLink}
+              onLinkChange={setLogoLink}
             />
             <div>
               <label className={labelCls}>اسم المحل</label>

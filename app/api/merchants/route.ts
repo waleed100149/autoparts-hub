@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { pool, ensureDB, DEFAULT_COMMISSION_RATE } from "@/lib/db";
 import { HttpError, createSession, getMerchantProfile, handleError, requireAdmin } from "@/lib/auth";
-import { parseAccount, parseMerchantSignup } from "@/lib/validate";
+import { parseAccount, parseImageLink, parseMerchantSignup } from "@/lib/validate";
 import { asFile, saveUpload } from "@/lib/storage";
 import { CONTRACT_VERSION } from "@/lib/contract";
 
@@ -24,6 +24,8 @@ export async function POST(req: Request) {
     const crFile = asFile(form.get("cr_document"));
     if (!crFile) throw new HttpError(400, "ارفع صورة أو ملف PDF للسجل التجاري");
     const logoFile = asFile(form.get("logo"));
+    // الشعار اختياري: ملف مرفوع أو رابط صورة — الملف له الأولوية
+    const logoLink = logoFile ? null : parseImageLink(form.get("logo_link"), "رابط الشعار");
 
     // نتأكد من التكرار قبل رفع الملفات
     const [dupEmail]: any = await conn.query("SELECT id FROM users WHERE email = ?", [account.email]);
@@ -51,7 +53,7 @@ export async function POST(req: Request) {
     // الملفات تنحفظ داخل نفس الـ transaction — لو فشل أي شي ما يبقى ملف يتيم
     // السجل التجاري خاص: ما يفتحه إلا التاجر نفسه والإدارة
     const cr_document_url = await saveUpload(crFile, "document", { folder: "documents", ownerId: userId, isPrivate: true, conn });
-    const logo_url = logoFile ? await saveUpload(logoFile, "image", { folder: "logos", ownerId: userId, conn }) : null;
+    const logo_url = logoFile ? await saveUpload(logoFile, "image", { folder: "logos", ownerId: userId, conn }) : logoLink;
     await conn.execute(
       `INSERT INTO merchants
         (user_id, store_name, logo_url, phone, city, address, tax_number, commercial_register, cr_document_url, iban,

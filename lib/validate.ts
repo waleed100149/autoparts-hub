@@ -21,6 +21,21 @@ export function parseAccount(name: unknown, email: unknown, password: unknown) {
   return { name: cleanName, email: cleanEmail, password: cleanPassword };
 }
 
+/** رابط صورة خارجي (مثل الشعار) — https فقط وبطول معقول */
+export function parseImageLink(v: unknown, label = "رابط الصورة"): string | null {
+  const s = str(v);
+  if (s === null) return null;
+  if (s.length > 1000) throw new HttpError(400, `${label} طويل جداً`);
+  let url: URL;
+  try {
+    url = new URL(s);
+  } catch {
+    throw new HttpError(400, `${label} غير صالح`);
+  }
+  if (url.protocol !== "https:") throw new HttpError(400, `${label} لازم يبدأ بـ https://`);
+  return url.toString();
+}
+
 export function parseCategory(v: unknown): Category {
   return v === "salvage" ? "salvage" : "parts";
 }

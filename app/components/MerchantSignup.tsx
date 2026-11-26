@@ -46,6 +46,7 @@ export function MerchantSignup({
     iban: "",
   });
   const [logo, setLogo] = useState<File | null>(null);
+  const [logoLink, setLogoLink] = useState("");
   const [crDoc, setCrDoc] = useState<File | null>(null);
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -62,6 +63,7 @@ export function MerchantSignup({
     if (i === 1) {
       if (!form.store_name.trim() || !form.phone.trim() || !form.city.trim()) return "اسم المحل والجوال والمدينة مطلوبة";
       if (!/^(\+?966|0)?5\d{8}$/.test(form.phone.replace(/[\s-]/g, ""))) return "رقم الجوال غير صحيح (مثال: 05xxxxxxxx)";
+      if (logoLink && !/^https:\/\/\S+$/i.test(logoLink)) return "رابط الشعار لازم يبدأ بـ https://";
     }
     if (i === 2) {
       if (!/^3\d{13}3$/.test(form.tax_number.replace(/\s/g, ""))) return "الرقم الضريبي 15 رقم يبدأ وينتهي بـ 3";
@@ -93,6 +95,7 @@ export function MerchantSignup({
       const fd = new FormData();
       for (const [k, v] of Object.entries(form)) if (k !== "password2") fd.append(k, v);
       if (logo) fd.append("logo", logo);
+      else if (logoLink) fd.append("logo_link", logoLink);
       if (crDoc) fd.append("cr_document", crDoc);
       fd.append("accept_contract", "true");
       fd.append("contract_version", CONTRACT_VERSION);
@@ -198,6 +201,8 @@ export function MerchantSignup({
                 setLogo(f);
                 setError(err || "");
               }}
+              link={logoLink}
+              onLinkChange={setLogoLink}
             />
             <div>
               <label className={labelCls}>اسم المحل *</label>

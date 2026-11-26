@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 import { HttpError, getMerchantProfile, handleError, requireMerchant } from "@/lib/auth";
 import { asFile, saveUpload } from "@/lib/storage";
+import { parseImageLink } from "@/lib/validate";
 
 // ملف المحل الخاص بالتاجر المسجّل
 export async function GET() {
@@ -29,8 +30,10 @@ export async function PUT(req: Request) {
     if (!/^(\+?966|0)?5\d{8}$/.test(phone)) throw new HttpError(400, "رقم الجوال غير صحيح");
     if (iban && !/^SA\d{22}$/.test(iban)) throw new HttpError(400, "رقم الآيبان غير صحيح");
 
+    // شعار جديد: ملف مرفوع أو رابط صورة — لو ما فيه شي يبقى الشعار الحالي
     const logo = asFile(form.get("logo"));
-    const logo_url = logo ? await saveUpload(logo, "image", { folder: "logos", ownerId: user.id }) : undefined;
+    const logoLink = logo ? null : parseImageLink(form.get("logo_link"), "رابط الشعار");
+    const logo_url = logo ? await saveUpload(logo, "image", { folder: "logos", ownerId: user.id }) : logoLink ?? undefined;
 
     await pool.execute(
       `UPDATE merchants SET store_name = ?, phone = ?, city = ?, address = ?, iban = ?${logo_url ? ", logo_url = ?" : ""}
