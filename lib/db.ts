@@ -29,11 +29,12 @@ function sslOptions() {
 const TABLE_OPTS = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
 
 // تعديلات للجداول القديمة — الخطأ متوقع إذا كان التعديل مطبّق سابقاً
-async function tryQuery(sql: string) {
+async function tryQuery(sql: string): Promise<boolean> {
   try {
     await pool.query(sql);
+    return true;
   } catch {
-    /* already applied */
+    return false; /* already applied */
   }
 }
 
@@ -141,6 +142,10 @@ async function initDB() {
   await tryQuery("ALTER TABLE order_items ADD COLUMN commission_amount DECIMAL(10, 2) NOT NULL DEFAULT 0");
   await tryQuery("ALTER TABLE order_items ADD COLUMN merchant_net DECIMAL(10, 2) NOT NULL DEFAULT 0");
   await tryQuery("ALTER TABLE order_items ADD INDEX idx_order_items_merchant (merchant_id)");
+  // حالة كل عنصر — التاجر يحدّث حالة قطعه، وحالة الطلب تُحسب منها
+  if (await tryQuery("ALTER TABLE order_items ADD COLUMN status VARCHAR(50) NOT NULL DEFAULT 'معلق'")) {
+    await pool.query("UPDATE order_items oi JOIN orders o ON o.id = oi.order_id SET oi.status = o.status");
+  }
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS custom_requests (
@@ -174,6 +179,38 @@ async function initDB() {
       data MEDIUMBLOB NOT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_uploads_owner (owner_id)
+    ) ${TABLE_OPTS}
+  `);
+
+  // الدعم الفني: تذكرة لكل استفسار، ورسائل متبادلة بين صاحب التذكرة والإدارة
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS support_tickets (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NULL,
+      requester_role ENUM('guest', 'client', 'merchant') NOT NULL,
+      name VARCHAR(100) NOT NULL,
+      email VARCHAR(255) NOT NULL,
+      phone VARCHAR(30),
+      category VARCHAR(50) NOT NULL,
+      subject VARCHAR(150) NOT NULL,
+      status ENUM('open', 'answered', 'closed') NOT NULL DEFAULT 'open',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_support_user (user_id),
+      INDEX idx_support_status (status),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    ) ${TABLE_OPTS}
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS support_messages (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      ticket_id INT NOT NULL,
+      sender ENUM('user', 'admin') NOT NULL,
+      sender_name VARCHAR(100) NOT NULL,
+      body TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_support_messages_ticket (ticket_id),
+      FOREIGN KEY (ticket_id) REFERENCES support_tickets(id) ON DELETE CASCADE
     ) ${TABLE_OPTS}
   `);
 

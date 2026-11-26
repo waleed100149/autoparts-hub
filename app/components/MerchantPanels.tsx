@@ -127,9 +127,12 @@ interface Sale {
   commission_amount: number;
   merchant_net: number;
   status: string;
+  order_status: string;
   created_at: string;
   user_name: string;
+  user_email: string;
 }
+const ITEM_STATUSES = ["معلق", "قيد التوصيل", "مكتمل", "ملغي"];
 interface SalesSummary {
   items_sold: number;
   gross: number;
@@ -138,9 +141,10 @@ interface SalesSummary {
   net_completed: number;
 }
 
-export function MerchantSales({ merchant }: { merchant: Merchant }) {
+export function MerchantSales({ merchant, notify }: { merchant: Merchant; notify: (msg: string, type?: "success" | "error" | "info") => void }) {
   const [data, setData] = useState<{ sales: Sale[]; summary: SalesSummary } | null>(null);
   const [error, setError] = useState("");
+  const [savingOrder, setSavingOrder] = useState<number | null>(null);
 
   const load = () =>
     fetch("/api/merchants/me/sales")
@@ -154,6 +158,26 @@ export function MerchantSales({ merchant }: { merchant: Merchant }) {
   useEffect(() => {
     load();
   }, []);
+
+  // تغيير حالة قطع التاجر في الطلب (كل قطعه في نفس الطلب تاخذ نفس الحالة)
+  const updateStatus = async (orderId: number, status: string) => {
+    setSavingOrder(orderId);
+    try {
+      const res = await fetch("/api/orders", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order_id: orderId, status }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "تعذر تحديث الحالة");
+      notify(`تم تحديث حالة طلب #${orderId} إلى «${status}»`);
+      await load();
+    } catch (e) {
+      notify((e as Error).message, "error");
+    } finally {
+      setSavingOrder(null);
+    }
+  };
 
   const cards = data
     ? [
@@ -169,7 +193,7 @@ export function MerchantSales({ merchant }: { merchant: Merchant }) {
       <SectionHeader
         icon="chart"
         title="مبيعاتي"
-        subtitle="عمولة المنصة تنخصم من سعر كل قطعة، والصافي هو المبلغ اللي يتحول لك"
+        subtitle="حدّث حالة كل طلب أول بأول — والعمولة تنخصم من سعر القطعة، والصافي هو المبلغ اللي يتحول لك"
         actions={
           <button onClick={load} className={btnGhost}>
             <Icon name="refresh" className="w-4 h-4" />
@@ -212,7 +236,7 @@ export function MerchantSales({ merchant }: { merchant: Merchant }) {
                   <thead>
                     <tr className="text-[11px] text-zinc-500 border-b border-white/[0.07]">
                       <th className="px-4 py-3 font-semibold">القطعة</th>
-                      <th className="px-4 py-3 font-semibold">الطلب</th>
+                      <th className="px-4 py-3 font-semibold">الطلب والعميل</th>
                       <th className="px-4 py-3 font-semibold">الحالة</th>
                       <th className="px-4 py-3 font-semibold">سعر البيع</th>
                       <th className="px-4 py-3 font-semibold">العمولة</th>
@@ -239,12 +263,35 @@ export function MerchantSales({ merchant }: { merchant: Merchant }) {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-xs text-zinc-400 whitespace-nowrap">
-                          #{s.order_id}
+                          <span className="font-bold text-zinc-200">#{s.order_id}</span> · {formatDate(s.created_at)}
                           <br />
-                          {formatDate(s.created_at)}
+                          {s.user_name}
+                          <br />
+                          <a href={`mailto:${s.user_email}`} dir="ltr" className="text-sky-300/80 hover:underline">
+                            {s.user_email}
+                          </a>
                         </td>
                         <td className="px-4 py-3">
-                          <StatusBadge status={s.status} />
+                          {s.order_status === "ملغي" ? (
+                            <StatusBadge status="ملغي" />
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={s.status}
+                                disabled={savingOrder === s.order_id}
+                                onChange={(e) => updateStatus(s.order_id, e.target.value)}
+                                className="h-9 rounded-lg bg-[#0D1014] border border-white/10 px-2 text-xs font-bold text-zinc-100 outline-none focus:border-orange-500/70 disabled:opacity-50"
+                                title="تغيير حالة قطعك في هذا الطلب"
+                              >
+                                {ITEM_STATUSES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                              {savingOrder === s.order_id && <Icon name="spinner" className="w-4 h-4 animate-spin text-orange-500" />}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 font-bold whitespace-nowrap">{fmt(s.unit_price * s.quantity)}</td>
                         <td className="px-4 py-3 text-orange-300 whitespace-nowrap">

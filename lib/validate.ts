@@ -1,4 +1,5 @@
 import { HttpError } from "./auth";
+import { SUPPORT_CATEGORIES } from "./support-categories";
 
 export type Category = "parts" | "salvage";
 
@@ -120,4 +121,33 @@ export function splitCommission(unitPrice: number, quantity: number, rate: numbe
   const gross = Math.round(unitPrice * quantity * 100) / 100;
   const commission = Math.round(gross * rate) / 100;
   return { gross, commission, net: Math.round((gross - commission) * 100) / 100 };
+}
+
+/* ---------------- الدعم الفني ---------------- */
+
+/** نص رسالة الدعم (5 – 3000 حرف) */
+export function parseSupportBody(v: unknown) {
+  const body = String(v ?? "").trim();
+  if (body.length < 5) throw new HttpError(400, "اكتب رسالتك (5 أحرف على الأقل)");
+  if (body.length > 3000) throw new HttpError(400, "الرسالة طويلة جداً (3000 حرف كحد أقصى)");
+  return body;
+}
+
+/** تذكرة دعم جديدة — الزائر لازم يكتب اسمه وبريده، والمسجّل تؤخذ بياناته من حسابه */
+export function parseSupportTicket(body: any, guest: boolean) {
+  const category = String(body?.category ?? "");
+  if (!SUPPORT_CATEGORIES.includes(category)) throw new HttpError(400, "اختر نوع الطلب");
+  const subject = String(body?.subject ?? "").trim();
+  if (subject.length < 3 || subject.length > 150) throw new HttpError(400, "عنوان الطلب يجب أن يكون بين 3 و150 حرفاً");
+  const message = parseSupportBody(body?.message);
+
+  if (!guest) return { category, subject, message };
+
+  const name = String(body?.name ?? "").trim();
+  const email = String(body?.email ?? "").trim().toLowerCase();
+  const phone = str(body?.phone)?.replace(/[\s-]/g, "") ?? null;
+  if (name.length < 2 || name.length > 100) throw new HttpError(400, "اكتب اسمك");
+  if (!EMAIL_RE.test(email) || email.length > 255) throw new HttpError(400, "البريد الإلكتروني غير صالح");
+  if (phone && !/^\+?\d{9,15}$/.test(phone)) throw new HttpError(400, "رقم الجوال غير صالح");
+  return { category, subject, message, name, email, phone };
 }

@@ -9,7 +9,7 @@ export async function GET() {
     const [rows]: any = await pool.query(
       `SELECT oi.id, oi.order_id, oi.part_id, oi.part_name, oi.image_url, oi.quantity, oi.unit_price,
               oi.commission_rate, oi.commission_amount, oi.merchant_net,
-              o.status, o.created_at, o.user_name
+              oi.status, o.status AS order_status, o.created_at, o.user_name, o.user_email
        FROM order_items oi
        JOIN orders o ON o.id = oi.order_id
        WHERE oi.merchant_id = ?

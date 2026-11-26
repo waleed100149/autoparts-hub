@@ -109,7 +109,7 @@ export async function GET() {
           SUM(oi.merchant_net) AS net_total
         FROM order_items oi
         JOIN orders o ON o.id = oi.order_id
-        WHERE o.status <> 'ملغي'
+        WHERE oi.status <> 'ملغي'
         GROUP BY oi.merchant_id
       ) s ON s.merchant_id = m.user_id
       ORDER BY FIELD(m.status, 'pending', 'approved', 'suspended', 'rejected'), m.created_at DESC

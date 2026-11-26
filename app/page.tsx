@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Icon,
   inputCls,
@@ -23,6 +23,7 @@ import {
 import { MerchantSignup } from "./components/MerchantSignup";
 import { MerchantProfile, MerchantSales, MerchantStatusScreen, StoreAvatar } from "./components/MerchantPanels";
 import { AdminMerchants } from "./components/AdminMerchants";
+import { AdminSupport, SupportInbox, SupportWidget } from "./components/Support";
 import { previewCommission, type AdminMerchant, type Merchant } from "./components/merchant-types";
 
 /* =========================================================
@@ -105,7 +106,8 @@ type Tab =
   | "custom_admin"
   | "merchants"
   | "merchant_sales"
-  | "merchant_profile";
+  | "merchant_profile"
+  | "support";
 type AuthMode = "client_login" | "client_register" | "admin_login" | "merchant_login" | "merchant_register";
 type ToastType = "success" | "error" | "info";
 interface Toast {
@@ -187,11 +189,24 @@ export default function HomePage() {
 
   const [replyInputs, setReplyInputs] = useState<{ [key: number]: string }>({});
 
-  const notify = (msg: string, type: ToastType = "success") => {
+  const notify = useCallback((msg: string, type: ToastType = "success") => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, msg, type }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3800);
-  };
+  }, []);
+
+  // عدد تذاكر الدعم اللي تنتظر رد الإدارة (للشارة في القائمة)
+  const [openTickets, setOpenTickets] = useState(0);
+  const fetchSupportCount = useCallback(
+    () =>
+      fetch("/api/support")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (Array.isArray(data)) setOpenTickets(data.filter((t: { status: string }) => t.status === "open").length);
+        })
+        .catch((err) => console.error("خطأ جلب تذاكر الدعم:", err)),
+    []
+  );
 
   // المستخدم الحالي يُقرأ من جلسة السيرفر (cookie) — مو من localStorage اللي يقدر أي أحد يعدّله
   useEffect(() => {
@@ -222,6 +237,7 @@ export default function HomePage() {
         fetchOrdersAdmin();
         fetchCustomRequestsAdmin();
         fetchMerchantsAdmin();
+        fetchSupportCount();
       } else {
         fetchMyOrders();
         fetchCustomRequestsClient();
@@ -776,6 +792,7 @@ export default function HomePage() {
             }}
           />
         </div>
+        <SupportWidget guest notify={notify} />
         {toastLayer}
       </div>
     );
@@ -985,6 +1002,7 @@ export default function HomePage() {
             )}
           </div>
         </main>
+        <SupportWidget guest notify={notify} />
         {toastLayer}
       </div>
     );
@@ -994,6 +1012,7 @@ export default function HomePage() {
     return (
       <>
         <MerchantStatusScreen merchant={merchant} onLogout={handleLogout} onRefresh={refreshMerchant} />
+        <SupportWidget guest={false} notify={notify} />
         {toastLayer}
       </>
     );
@@ -1047,6 +1066,7 @@ export default function HomePage() {
           { key: "inventory", label: "قطعي", icon: "box", onClick: fetchMyParts },
           { key: "merchant_sales", label: "مبيعاتي", icon: "chart" },
           { key: "merchant_profile", label: "ملف المحل", icon: "store" },
+          { key: "support", label: "الدعم الفني", icon: "message" },
         ]
       : user.role === "client"
       ? [
@@ -1062,6 +1082,7 @@ export default function HomePage() {
           { key: "merchants", label: "التجار", icon: "store", badge: pendingMerchants, onClick: fetchMerchantsAdmin },
           { key: "inventory", label: "المخزن", icon: "box" },
           { key: "staff", label: "الموظفين", icon: "users" },
+          { key: "support", label: "الدعم الفني", icon: "message", badge: openTickets, onClick: fetchSupportCount },
         ];
 
   /* ---------- Order thumbnail (used in admin + client) ---------- */
@@ -2367,10 +2388,14 @@ export default function HomePage() {
         )}
 
         {/* =================== Merchant: sales & profile =================== */}
-        {activeTab === "merchant_sales" && isMerchantUser && merchant && <MerchantSales merchant={merchant} />}
+        {activeTab === "merchant_sales" && isMerchantUser && merchant && <MerchantSales merchant={merchant} notify={notify} />}
         {activeTab === "merchant_profile" && isMerchantUser && merchant && (
           <MerchantProfile merchant={merchant} onUpdated={setMerchant} notify={notify} />
         )}
+
+        {/* =================== Support =================== */}
+        {activeTab === "support" && isMerchantUser && <SupportInbox notify={notify} />}
+        {activeTab === "support" && user.role === "admin" && <AdminSupport notify={notify} onChanged={fetchSupportCount} />}
 
         {/* =================== Admin: merchants =================== */}
         {activeTab === "merchants" && user.role === "admin" && (
@@ -2663,6 +2688,7 @@ export default function HomePage() {
         </div>
       )}
 
+      {user.role === "client" && <SupportWidget guest={false} notify={notify} />}
       {toastLayer}
     </div>
   );

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { pool } from "@/lib/db";
-import { HttpError, handleError, requireAdmin, requireUser } from "@/lib/auth";
+import { HttpError, getMerchantProfile, handleError, requireUser } from "@/lib/auth";
 import { parseId, splitCommission } from "@/lib/validate";
+import { ORDER_STATUSES, deriveOrderStatus } from "@/lib/orders";
 
-const ORDER_STATUSES = ["معلق", "قيد التوصيل", "مكتمل", "ملغي"];
 const RESERVATION_FEE = 150;
 const PAYMENT_METHODS: Record<string, string> = {
   card: "دفع إلكتروني",
@@ -16,7 +16,7 @@ async function attachItems(orders: any[]) {
   if (orders.length === 0) return orders;
   const [items]: any = await pool.query(
     `SELECT oi.order_id, oi.part_id AS id, oi.part_name, oi.image_url, oi.quantity, oi.unit_price AS price,
-            oi.merchant_id, oi.commission_amount, m.store_name
+            oi.merchant_id, oi.commission_amount, oi.status AS item_status, m.store_name
      FROM order_items oi LEFT JOIN merchants m ON m.user_id = oi.merchant_id
      WHERE oi.order_id IN (?)`,
     [orders.map((o) => o.id)]
@@ -133,20 +133,56 @@ export async function POST(req: Request) {
   }
 }
 
-// تحديث حالة الطلب — للأدمن فقط
+// تحديث حالة الطلب:
+// - الإدارة تغيّر حالة الطلب كامل (وكل عناصره)
+// - التاجر يغيّر حالة قطعه هو فقط في الطلب، وحالة الطلب تتحدث تلقائياً
 export async function PUT(req: Request) {
+  const conn = await pool.getConnection();
   try {
-    await requireAdmin();
+    const user = await requireUser();
     const body = await req.json();
     const orderId = parseId(body.order_id, "معرف الطلب");
     const status = String(body.status ?? "");
     if (!ORDER_STATUSES.includes(status)) throw new HttpError(400, "حالة الطلب غير صالحة");
 
-    const [result]: any = await pool.execute("UPDATE orders SET status = ? WHERE id = ?", [status, orderId]);
-    if (result.affectedRows === 0) throw new HttpError(404, "الطلب غير موجود");
+    if (user.role === "admin") {
+      await conn.beginTransaction();
+      const [result]: any = await conn.execute("UPDATE orders SET status = ? WHERE id = ?", [status, orderId]);
+      if (result.affectedRows === 0) throw new HttpError(404, "الطلب غير موجود");
+      await conn.execute("UPDATE order_items SET status = ? WHERE order_id = ?", [status, orderId]);
+      await conn.commit();
+      return NextResponse.json({ message: "تم تحديث حالة الطلب بنجاح" });
+    }
 
-    return NextResponse.json({ message: "تم تحديث حالة الطلب بنجاح" });
+    if (user.role !== "merchant") throw new HttpError(403, "غير مصرح لك بهذا الإجراء");
+    // التاجر الموقوف يقدر يكمل الطلبات اللي عنده، أما غير المعتمد أصلاً فما عنده طلبات
+    const merchant = await getMerchantProfile(user.id);
+    if (!merchant || (merchant.status !== "approved" && merchant.status !== "suspended")) {
+      throw new HttpError(403, "حسابك كتاجر غير مفعّل");
+    }
+
+    await conn.beginTransaction();
+    const [orderRows]: any = await conn.query("SELECT status FROM orders WHERE id = ? FOR UPDATE", [orderId]);
+    if (!orderRows[0]) throw new HttpError(404, "الطلب غير موجود");
+    if (orderRows[0].status === "ملغي") throw new HttpError(400, "الطلب ملغي من الإدارة ولا يمكن تعديله");
+
+    const [result]: any = await conn.execute("UPDATE order_items SET status = ? WHERE order_id = ? AND merchant_id = ?", [
+      status,
+      orderId,
+      user.id,
+    ]);
+    if (result.affectedRows === 0) throw new HttpError(404, "ما عندك قطع في هذا الطلب");
+
+    const [items]: any = await conn.query("SELECT status FROM order_items WHERE order_id = ?", [orderId]);
+    const orderStatus = deriveOrderStatus(items.map((i: any) => i.status));
+    await conn.execute("UPDATE orders SET status = ? WHERE id = ?", [orderStatus, orderId]);
+    await conn.commit();
+
+    return NextResponse.json({ message: "تم تحديث حالة قطعك في الطلب", order_status: orderStatus });
   } catch (error) {
+    await conn.rollback().catch(() => {});
     return handleError(error);
+  } finally {
+    conn.release();
   }
 }
