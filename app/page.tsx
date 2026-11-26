@@ -92,7 +92,16 @@ interface CustomRequest {
   category?: "parts" | "salvage";
   status: string;
   admin_reply?: string;
+  merchant_id?: number | null;
+  store_name?: string | null;
+  store_city?: string | null;
   created_at: string;
+}
+
+interface StoreOption {
+  id: number;
+  store_name: string;
+  city?: string | null;
 }
 
 type Tab =
@@ -137,6 +146,7 @@ export default function HomePage() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [customRequests, setCustomRequests] = useState<CustomRequest[]>([]);
+  const [stores, setStores] = useState<StoreOption[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
 
   // لوحة الطلبات
@@ -185,6 +195,7 @@ export default function HomePage() {
     vin: "",
     category: "parts" as "parts" | "salvage",
     notes: "",
+    merchant_id: "",
   });
 
   const [replyInputs, setReplyInputs] = useState<{ [key: number]: string }>({});
@@ -223,7 +234,10 @@ export default function HomePage() {
 
   useEffect(() => {
     if (user?.role === "merchant") {
-      if (merchant?.status === "approved") fetchMyParts();
+      if (merchant?.status === "approved") {
+        fetchMyParts();
+        fetchCustomRequestsAdmin();
+      }
       return;
     }
     if (user) {
@@ -399,7 +413,17 @@ export default function HomePage() {
     }
   };
 
+  const fetchStores = async () => {
+    try {
+      const res = await fetch("/api/merchants/stores");
+      if (res.ok) setStores(await res.json());
+    } catch (err) {
+      console.error("خطأ جلب المحلات:", err);
+    }
+  };
+
   const fetchCustomRequestsClient = async () => {
+    fetchStores();
     try {
       const res = await fetch("/api/custom-requests");
       if (res.ok) {
@@ -481,13 +505,14 @@ export default function HomePage() {
           vin: customForm.vin,
           category: customForm.category,
           notes: customForm.notes,
+          merchant_id: customForm.merchant_id || null,
         }),
       });
 
       const data = await res.json();
       if (res.ok) {
         notify(data.message || "تم إرسال الطلب بنجاح!");
-        setCustomForm({ part_name: "", make: "", model: "", year: "", vin: "", category: "parts", notes: "" });
+        setCustomForm({ part_name: "", make: "", model: "", year: "", vin: "", category: "parts", notes: "", merchant_id: customForm.merchant_id });
         fetchCustomRequestsClient();
       } else {
         notify(data.error || "حدث خطأ أثناء إرسال الطلب", "error");
@@ -1065,6 +1090,7 @@ export default function HomePage() {
       ? [
           { key: "inventory", label: "قطعي", icon: "box", onClick: fetchMyParts },
           { key: "merchant_sales", label: "مبيعاتي", icon: "chart" },
+          { key: "custom_admin", label: "الطلبات الخاصة", icon: "message", badge: pendingCustom, onClick: fetchCustomRequestsAdmin },
           { key: "merchant_profile", label: "ملف المحل", icon: "store" },
           { key: "support", label: "الدعم الفني", icon: "message" },
         ]
@@ -1828,10 +1854,26 @@ export default function HomePage() {
         {/* =================== 5. Client custom request =================== */}
         {activeTab === "custom_request" && user.role === "client" && (
           <div className="aph-in">
-            <SectionHeader icon="search" title="طلب قطعة غير متوفرة" subtitle="أرسل مواصفات القطعة وفريقنا يبحث لك عنها ويرد عليك" />
+            <SectionHeader icon="search" title="طلب قطعة غير متوفرة" subtitle="اختر المحل وأرسل مواصفات القطعة، ويرد عليك المحل بالتوفر والسعر" />
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
               <div className={`lg:col-span-2 ${panelCls} p-6 lg:sticky lg:top-36`}>
                 <form onSubmit={handleSendCustomRequest} className="space-y-4">
+                  <div>
+                    <label className={labelCls}>المحل المطلوب منه</label>
+                    <select
+                      className={inputCls}
+                      value={customForm.merchant_id}
+                      onChange={(e) => setCustomForm({ ...customForm, merchant_id: e.target.value })}
+                    >
+                      <option value="">متجر AutoParts Hub (الإدارة)</option>
+                      {stores.map((st) => (
+                        <option key={st.id} value={String(st.id)}>
+                          {st.store_name}
+                          {st.city ? ` — ${st.city}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div>
                     <label className={labelCls}>القسم المطلوب</label>
                     <div className="grid grid-cols-2 gap-2">
@@ -1933,7 +1975,7 @@ export default function HomePage() {
               <div className="lg:col-span-3 space-y-3">
                 <h3 className="text-sm font-bold text-zinc-400 mb-1">طلباتك السابقة ({customRequests.length})</h3>
                 {customRequests.length === 0 ? (
-                  <EmptyState icon="message" title="لم تقدم أي طلب خاص بعد" hint="أرسل طلبك من النموذج وسيظهر هنا مع رد الإدارة." />
+                  <EmptyState icon="message" title="لم تقدم أي طلب خاص بعد" hint="أرسل طلبك من النموذج وسيظهر هنا مع رد المحل." />
                 ) : (
                   customRequests.map((req) => {
                     const isReplied = req.admin_reply && req.admin_reply.trim() !== "";
@@ -1960,6 +2002,11 @@ export default function HomePage() {
                           <StatusBadge status={displayStatus} />
                         </div>
 
+                        <p className="text-[11px] text-zinc-500 flex items-center gap-1.5">
+                          <Icon name="store" className="w-3.5 h-3.5" />
+                          مرسل إلى: <span className="text-zinc-300 font-semibold">{req.store_name || "متجر AutoParts Hub"}</span>
+                        </p>
+
                         {req.notes && (
                           <p className="text-xs text-zinc-400 bg-white/[0.02] border border-white/[0.06] rounded-xl p-3 leading-relaxed">
                             <span className="text-zinc-500 font-semibold">ملاحظاتك: </span>
@@ -1973,7 +2020,7 @@ export default function HomePage() {
                               <Icon name="message" className="w-4 h-4" />
                             </div>
                             <div>
-                              <p className="text-[11px] font-bold text-orange-300">رد فريق AutoParts Hub</p>
+                              <p className="text-[11px] font-bold text-orange-300">رد {req.store_name ? `محل ${req.store_name}` : "فريق AutoParts Hub"}</p>
                               <p className="text-sm text-zinc-200 mt-0.5 leading-relaxed">{req.admin_reply}</p>
                             </div>
                           </div>
@@ -1988,7 +2035,7 @@ export default function HomePage() {
         )}
 
         {/* =================== 6. Admin custom requests =================== */}
-        {activeTab === "custom_admin" && user.role === "admin" && (
+        {activeTab === "custom_admin" && (user.role === "admin" || (isMerchantUser && merchant?.status === "approved")) && (
           <div className="aph-in">
             <SectionHeader
               icon="message"
@@ -2003,7 +2050,11 @@ export default function HomePage() {
             />
 
             {customRequests.length === 0 ? (
-              <EmptyState icon="message" title="لا توجد طلبات خاصة" hint="ستظهر هنا طلبات العملاء للقطع غير المتوفرة." />
+              <EmptyState
+                icon="message"
+                title="لا توجد طلبات خاصة"
+                hint={isMerchantUser ? "ستظهر هنا طلبات العملاء الموجهة لمحلك." : "ستظهر هنا طلبات العملاء للقطع غير المتوفرة."}
+              />
             ) : (
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 {customRequests.map((req) => (
@@ -2014,6 +2065,12 @@ export default function HomePage() {
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-bold text-zinc-500">#{req.id}</span>
                             <CategoryBadge category={req.category} long />
+                            {!isMerchantUser && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] font-semibold text-zinc-300">
+                                <Icon name="store" className="w-3 h-3" />
+                                {req.store_name || "متجر AutoParts Hub"}
+                              </span>
+                            )}
                           </div>
                           <h3 className="font-extrabold text-lg text-white">{req.part_name}</h3>
                         </div>

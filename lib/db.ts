@@ -166,6 +166,9 @@ async function initDB() {
     ) ${TABLE_OPTS}
   `);
   await tryQuery("ALTER TABLE custom_requests ADD COLUMN category ENUM('parts', 'salvage') DEFAULT 'parts'");
+  // المحل اللي اختاره العميل للطلب الخاص — NULL يعني الطلب للإدارة (متجر AutoParts Hub)
+  await tryQuery("ALTER TABLE custom_requests ADD COLUMN merchant_id INT NULL");
+  await tryQuery("ALTER TABLE custom_requests ADD INDEX idx_custom_requests_merchant (merchant_id)");
 
   // الملفات المرفوعة (شعارات، سجلات تجارية، صور قطع) تنحفظ داخل القاعدة نفسها
   await pool.query(`
