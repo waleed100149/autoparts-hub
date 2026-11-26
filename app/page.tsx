@@ -1136,6 +1136,31 @@ export default function HomePage() {
           { key: "support", label: "الدعم الفني", icon: "message", badge: openTickets, onClick: fetchSupportCount },
         ];
 
+  /* ---------- Order total after removing cancelled items ---------- */
+  // لو انلغت بعض قطع الطلب (والطلب نفسه مو ملغي) ينقص سعرها من الإجمالي
+  const cancelledAmount = (ord: Order) => {
+    if (ord.status === "ملغي" || !Array.isArray(ord.items)) return 0;
+    return (ord.items as OrderItem[])
+      .filter((it) => it.item_status === "ملغي")
+      .reduce((s, it) => s + Number(it.price || 0) * Number(it.quantity || 0), 0);
+  };
+  const orderTotal = (ord: Order) => {
+    const cut = cancelledAmount(ord);
+    const total = Math.round((Number(ord.total_price || 0) - cut) * 100) / 100;
+    return (
+      <>
+        <p className="text-2xl font-black text-white whitespace-nowrap">
+          {fmt(total)} <span className="text-xs text-zinc-500">ر.س</span>
+        </p>
+        {cut > 0 && (
+          <p className="text-[11px] text-zinc-500 whitespace-nowrap">
+            <span className="line-through">{fmt(ord.total_price)}</span> · خصم الملغي {fmt(cut)}
+          </p>
+        )}
+      </>
+    );
+  };
+
   /* ---------- Order items: each part with its store and its own status ---------- */
   const orderItemsList = (ord: Order, summaryCls: string) => {
     const items = Array.isArray(ord.items) ? (ord.items as OrderItem[]) : [];
@@ -1891,9 +1916,7 @@ export default function HomePage() {
                     </div>
                     <div className="sm:text-left sm:border-r sm:border-white/[0.07] sm:pr-5">
                       <p className="text-[11px] text-zinc-500">إجمالي المبلغ</p>
-                      <p className="text-2xl font-black text-white">
-                        {fmt(ord.total_price)} <span className="text-xs text-zinc-500">ر.س</span>
-                      </p>
+                      {orderTotal(ord)}
                     </div>
                   </div>
                 ))}
@@ -2711,9 +2734,7 @@ export default function HomePage() {
                       <div className="flex md:flex-col items-center md:items-end justify-between gap-3 md:border-r md:border-white/[0.07] md:pr-5 md:min-w-[190px]">
                         <div className="md:text-left">
                           <p className="text-[11px] text-zinc-500">الإجمالي</p>
-                          <p className="text-2xl font-black text-white whitespace-nowrap">
-                            {fmt(ord.total_price)} <span className="text-xs text-zinc-500">ر.س</span>
-                          </p>
+                          {orderTotal(ord)}
                         </div>
                         <div className="relative">
                           <select
