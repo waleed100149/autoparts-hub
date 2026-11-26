@@ -62,6 +62,9 @@ interface OrderItem {
   quantity?: number;
   price?: number;
   store_name?: string | null;
+  merchant_id?: number | null;
+  commission_amount?: number | string | null;
+  item_status?: string;
 }
 
 interface Order {
@@ -1066,7 +1069,29 @@ export default function HomePage() {
     acc[s] = orders.filter((o) => o.status === s).length;
     return acc;
   }, {});
-  const revenue = orders.filter((o) => o.status !== "ملغي").reduce((s, o) => s + Number(o.total_price || 0), 0);
+  // الصافي للمتجر = إجمالي الطلبات غير الملغية − حصة التجار (سعر قطعهم − العمولة) − القطع الملغية
+  // يعني: قطع المتجر كاملة + عمولات التجار + رسوم الحجز
+  const { grossSales, merchantsShare, storeNet } = orders
+    .filter((o) => o.status !== "ملغي")
+    .reduce(
+      (acc, o) => {
+        const total = Number(o.total_price || 0);
+        let toMerchants = 0;
+        let cancelled = 0;
+        if (Array.isArray(o.items)) {
+          for (const it of o.items) {
+            const line = Number(it.price || 0) * Number(it.quantity || 0);
+            if (it.item_status === "ملغي") cancelled += line;
+            else if (it.merchant_id) toMerchants += line - Number(it.commission_amount || 0);
+          }
+        }
+        acc.grossSales += total - cancelled;
+        acc.merchantsShare += toMerchants;
+        acc.storeNet += total - cancelled - toMerchants;
+        return acc;
+      },
+      { grossSales: 0, merchantsShare: 0, storeNet: 0 }
+    );
 
   const visibleOrders = orders.filter((o) => {
     if (orderFilter !== "الكل" && o.status !== orderFilter) return false;
@@ -1110,6 +1135,32 @@ export default function HomePage() {
           { key: "staff", label: "الموظفين", icon: "users" },
           { key: "support", label: "الدعم الفني", icon: "message", badge: openTickets, onClick: fetchSupportCount },
         ];
+
+  /* ---------- Order items: each part with its store and its own status ---------- */
+  const orderItemsList = (ord: Order, summaryCls: string) => {
+    const items = Array.isArray(ord.items) ? (ord.items as OrderItem[]) : [];
+    // الطلبات القديمة ما لها عناصر محفوظة — نعرض الملخص النصي
+    if (items.length === 0) return <p className={summaryCls}>{ord.items_summary}</p>;
+    return (
+      <ul className="rounded-xl border border-white/[0.07] divide-y divide-white/[0.06] bg-white/[0.02]">
+        {items.map((it, i) => {
+          const cancelled = it.item_status === "ملغي";
+          return (
+            <li key={`${it.id ?? "x"}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+              <span className={`text-sm font-semibold min-w-0 flex-1 truncate ${cancelled ? "text-zinc-500 line-through" : "text-zinc-200"}`}>
+                {it.part_name} <span className="text-zinc-500 font-normal">×{it.quantity ?? 1}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-400">
+                <Icon name="store" className="w-3.5 h-3.5" />
+                {it.store_name || "AutoParts Hub"}
+              </span>
+              <StatusBadge status={it.item_status || ord.status} />
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
 
   /* ---------- Order thumbnail (used in admin + client) ---------- */
   const orderThumb = (ord: Order, size: "lg" | "md" = "lg") => {
@@ -1832,7 +1883,7 @@ export default function HomePage() {
                         <StatusBadge status={ord.status} />
                         <PaymentBadge method={ord.payment_method} />
                       </div>
-                      <p className="text-sm text-zinc-300 line-clamp-2">{ord.items_summary}</p>
+                      {orderItemsList(ord, "text-sm text-zinc-300 line-clamp-2")}
                       <p className="text-xs text-zinc-500 flex items-center gap-1.5">
                         <Icon name="calendar" className="w-3.5 h-3.5" />
                         {formatDate(ord.created_at)}
@@ -2551,8 +2602,15 @@ export default function HomePage() {
                 { label: "إجمالي الطلبات", value: fmt(orders.length), icon: "clipboard", tone: "text-zinc-200 bg-white/[0.05]" },
                 { label: "بانتظار المعالجة", value: fmt(orderCounts["معلق"]), icon: "clock", tone: "text-amber-300 bg-amber-500/10" },
                 { label: "قيد التوصيل", value: fmt(orderCounts["قيد التوصيل"]), icon: "truck", tone: "text-sky-300 bg-sky-500/10" },
-                { label: "قيمة المبيعات", value: `${fmt(revenue)}`, unit: "ر.س", icon: "wallet", tone: "text-emerald-300 bg-emerald-500/10" },
-              ].map((k) => (
+                {
+                  label: "صافي المتجر",
+                  value: fmt(Math.round(storeNet * 100) / 100),
+                  unit: "ر.س",
+                  icon: "wallet",
+                  tone: "text-emerald-300 bg-emerald-500/10",
+                  hint: `إجمالي المبيعات ${fmt(Math.round(grossSales * 100) / 100)} − حصة التجار ${fmt(Math.round(merchantsShare * 100) / 100)}`,
+                },
+              ].map((k: { label: string; value: string; unit?: string; icon: string; tone: string; hint?: string }) => (
                 <div key={k.label} className={`${panelCls} p-4 sm:p-5`}>
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold text-zinc-500">{k.label}</p>
@@ -2563,6 +2621,7 @@ export default function HomePage() {
                   <p className="text-2xl sm:text-3xl font-black text-white mt-3">
                     {k.value} {k.unit && <span className="text-xs font-bold text-zinc-500">{k.unit}</span>}
                   </p>
+                  {k.hint && <p className="text-[11px] text-zinc-500 mt-1.5 leading-relaxed">{k.hint}</p>}
                 </div>
               ))}
             </div>
@@ -2629,7 +2688,7 @@ export default function HomePage() {
                               </span>
                             )}
                           </div>
-                          <p className="text-sm text-zinc-200 font-medium line-clamp-2">{ord.items_summary}</p>
+                          {orderItemsList(ord, "text-sm text-zinc-200 font-medium line-clamp-2")}
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
                             <span className="flex items-center gap-1.5">
                               <Icon name="user" className="w-3.5 h-3.5" />
